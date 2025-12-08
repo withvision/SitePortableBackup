@@ -133,7 +133,7 @@ Click on **"Re-process all reports"** or wait for the scheduled cron job to run.
 - **Do not close the browser window** during import operations
 - Ensure stable internet connection for large files
 - Monitor PHP memory and execution time limits
-- Large imports can take several hours
+- Large imports can take several minutes
 
 ### After Import
 - **Archives must be regenerated** for data to appear in reports
