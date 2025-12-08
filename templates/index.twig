@@ -1,0 +1,361 @@
+{% extends 'admin.twig' %}
+
+{% block content %}
+<div class="card">
+    <div class="card-content">
+        <h2>🔄 Site Backup & Migration</h2>
+        <p>Exportieren und importieren Sie komplette Webseiten inklusive aller historischen Daten (Besuche, Aktionen, Goals, Conversions).</p>
+        
+        <div class="alert alert-warning" style="padding-left: 55px;">
+            <strong style="display: block; margin-bottom: 10px;">Wichtige Hinweise:</strong>
+            <ul style="margin: 0 0 0 20px;">
+                <li>Der Export enthält <strong>alle Rohdaten</strong> der gewählten Site (log_visit, log_link_visit_action, log_conversion, etc.)</li>
+                <li>Bei großen Sites (>100.000 Besuche) kann der Export mehrere Minuten dauern und mehrere GB groß werden</li>
+                <li>Goals, Custom Dimensions, Site-URLs und alle log_action Einträge werden automatisch mit exportiert</li>
+                <li>Der Import erfordert <strong>Superuser-Rechte</strong></li>
+                <li>Archivierte Reports werden NICHT exportiert - sie müssen nach dem Import neu berechnet werden</li>
+            </ul>
+        </div>
+
+        <hr style="margin: 30px 0;">
+
+        <!-- EXPORT SECTION -->
+        <div id="export-section">
+            <h3>📤 Daten Exportieren</h3>
+            <p>Wählen Sie eine Webseite zum Exportieren. Die Daten werden als JSONL-Datei (JSON Lines) heruntergeladen.</p>
+            
+            <form action="{{ linkTo({'action': 'export'}) }}" method="post" target="_blank" style="margin-top: 20px;">
+                <input type="hidden" name="module" value="SitePortableBackup">
+                <input type="hidden" name="action" value="export">
+                <input type="hidden" name="nonce" value="{{ nonce }}">
+
+                <div style="margin-bottom: 20px;">
+                    <label for="export-site-select" style="display: block; margin-bottom: 8px;">
+                        <strong>Webseite auswählen:</strong>
+                    </label>
+                    <select name="idSite" 
+                            id="export-site-select" 
+                            class="browser-default" 
+                            style="width: 100%; max-width: 500px; padding: 10px; font-size: 14px;" 
+                            required>
+                        <option value="" disabled selected>-- Bitte wählen Sie eine Site --</option>
+                        {% for site in sites %}
+                            <option value="{{ site.idsite }}">
+                                {{ site.name }} (ID: {{ site.idsite }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <button type="submit" class="btn" style="margin-top: 10px;">
+                    <span class="icon-download"></span> 
+                    Export starten
+                </button>
+                
+                <p style="margin-top: 15px; color: #666; font-size: 13px;">
+                    💡 <em>Der Download startet automatisch in einem neuen Tab. Bei großen Sites kann dies einige Minuten dauern.</em>
+                </p>
+            </form>
+        </div>
+
+        <hr style="margin: 40px 0;">
+
+        <!-- IMPORT SECTION -->
+        <div id="import-section">
+            <h3>📥 Daten Importieren</h3>
+            <p>Laden Sie eine zuvor exportierte JSONL-Backup-Datei hoch und importieren Sie die Daten.</p>
+
+            <form action="{{ linkTo({'action': 'processImport'}) }}" 
+                  method="post" 
+                  enctype="multipart/form-data"
+                  id="import-form"
+                  style="margin-top: 20px;">
+                <input type="hidden" name="module" value="SitePortableBackup">
+                <input type="hidden" name="action" value="processImport">
+                <input type="hidden" name="nonce" value="{{ importNonce }}">
+
+                <!-- File Upload -->
+                <div class="form-group" style="margin-bottom: 25px;">
+                    <label for="backup_file" style="display: block; margin-bottom: 8px;">
+                        <strong>Backup-Datei (*.jsonl):</strong>
+                    </label>
+                    <input type="file" 
+                           name="backup_file" 
+                           id="backup_file" 
+                           accept=".jsonl,.json" 
+                           required
+                           style="display: block; padding: 8px; font-size: 14px; border: 1px solid #ddd; border-radius: 4px; max-width: 500px;">
+                    <p style="margin-top: 8px; color: #666; font-size: 13px;">
+                        <em>Nur .jsonl oder .json Dateien werden akzeptiert</em>
+                    </p>
+                </div>
+
+                <!-- Import Target Selection -->
+                <div class="form-group" style="margin-bottom: 25px;">
+                    <label style="display: block; margin-bottom: 15px;">
+                        <strong>Import-Ziel:</strong>
+                    </label>
+
+                    <div style="margin-left: 10px;">
+                        <label style="display: block; margin-bottom: 12px; cursor: pointer;">
+                            <input type="radio" 
+                                   name="createNew" 
+                                   value="1" 
+                                   checked
+                                   class="import-mode-radio">
+                            <span style="margin-left: 5px;">
+                                <strong>Neue Site erstellen</strong> 
+                                <span style="color: #2196F3;">(empfohlen)</span>
+                            </span>
+                            <br>
+                            <span style="margin-left: 25px; color: #666; font-size: 13px;">
+                                Eine neue Webseite wird mit den Daten aus dem Backup angelegt
+                            </span>
+                        </label>
+
+                        <label style="display: block; cursor: pointer;">
+                            <input type="radio" 
+                                   name="createNew" 
+                                   value="0"
+                                   class="import-mode-radio">
+                            <span style="margin-left: 5px;">
+                                <strong>In bestehende Site importieren</strong>
+                            </span>
+                            <br>
+                            <span style="margin-left: 25px; color: #666; font-size: 13px;">
+                                Die Daten werden zu einer vorhandenen Site hinzugefügt (nichts wird überschrieben)
+                            </span>
+                        </label>
+
+                        <div id="target-site-selector" style="margin: 15px 0 0 25px; display: none;">
+                            <label for="target-site-select" style="display: block; margin-bottom: 8px;">
+                                Ziel-Site auswählen:
+                            </label>
+                            <select name="targetIdSite" 
+                                    id="target-site-select"
+                                    class="browser-default" 
+                                    style="width: 100%; max-width: 500px; padding: 10px; font-size: 14px;"
+                                    disabled>
+                                <option value="" disabled selected>-- Bitte wählen Sie eine Ziel-Site --</option>
+                                {% for site in sites %}
+                                    <option value="{{ site.idsite }}">
+                                        {{ site.name }} (ID: {{ site.idsite }})
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Submit Button -->
+                <button type="submit" 
+                        class="btn btn-primary" 
+                        id="import-submit-btn"
+                        style="margin-top: 10px;">
+                    <span class="icon-upload"></span> 
+                    Import starten
+                </button>
+
+                <p style="margin-top: 15px; color: #666; font-size: 13px;">
+                    ⚠️ <em><strong>Achtung:</strong> Der Import kann bei großen Dateien mehrere Minuten bis Stunden dauern. Bitte schließen Sie das Browser-Fenster nicht!</em>
+                </p>
+            </form>
+        </div>
+
+        <hr style="margin: 40px 0;">
+
+        <!-- TECHNICAL INFO -->
+        <div id="technical-info">
+            <h3>ℹ️ Technische Details</h3>
+            
+            <div style="background: #f5f5f5; padding: 20px; border-radius: 4px; border-left: 4px solid #2196F3;">
+                <h4 style="margin-top: 0;">Exportierte Daten:</h4>
+                <ul style="margin: 10px 0 0 20px; line-height: 1.8;">
+                    <li><strong>Site-Metadaten:</strong> Name, Timezone, Currency, Creation Date, etc.</li>
+                    <li><strong>Site-URLs:</strong> Alle konfigurierten URLs der Webseite</li>
+                    <li><strong>Goals:</strong> Alle Ziele/Conversions mit Konfiguration</li>
+                    <li><strong>Custom Dimensions:</strong> Falls das Plugin aktiv ist</li>
+                    <li><strong>log_action:</strong> URLs, Seitentitel, Event-Namen (nur die verwendeten)</li>
+                    <li><strong>log_visit:</strong> Alle Besuche mit allen Details</li>
+                    <li><strong>log_link_visit_action:</strong> Pageviews, Events, Downloads, Outlinks</li>
+                    <li><strong>log_conversion:</strong> Goal-Conversions und E-Commerce Orders</li>
+                    <li><strong>log_conversion_item:</strong> E-Commerce Produktdetails</li>
+                </ul>
+
+                <h4 style="margin-top: 25px;">Format:</h4>
+                <p style="margin: 10px 0;">
+                    <strong>JSONL (JSON Lines):</strong> Jede Zeile ist ein vollständiges JSON-Objekt. 
+                    Dies ermöglicht Streaming und spart Arbeitsspeicher.
+                </p>
+
+                <h4 style="margin-top: 25px;">Import-Verhalten:</h4>
+                <ul style="margin: 10px 0 0 20px; line-height: 1.8;">
+                    <li><strong>ID-Remapping:</strong> Auto-Increment-IDs (idvisit, idaction, etc.) werden automatisch neu zugewiesen</li>
+                    <li><strong>Deduplizierung:</strong> Identische log_action Einträge werden wiederverwendet (spart Speicher)</li>
+                    <li><strong>Transaktionen:</strong> Bei Fehlern wird der komplette Import zurückgerollt</li>
+                    <li><strong>Keine Überschreibung:</strong> Bestehende Daten bleiben unverändert, neue werden hinzugefügt</li>
+                </ul>
+
+                <h4 style="margin-top: 25px;">NICHT exportiert:</h4>
+                <ul style="margin: 10px 0 0 20px; line-height: 1.8;">
+                    <li>Archivierte Reports (archive_* Tabellen) - werden nach Import automatisch neu berechnet</li>
+                    <li>User-Berechtigungen und Zugriffe</li>
+                    <li>Persönliche Segments und Dashboards</li>
+                    <li>Annotations (Anmerkungen)</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function() {
+    'use strict';
+    
+    // Radio-Button-Logik für Import-Modus
+    const radioButtons = document.querySelectorAll('.import-mode-radio');
+    const targetSiteSelector = document.getElementById('target-site-selector');
+    const targetSiteSelect = document.getElementById('target-site-select');
+    
+    radioButtons.forEach(function(radio) {
+        radio.addEventListener('change', function() {
+            if (this.value === '1') {
+                // Neue Site erstellen
+                targetSiteSelector.style.display = 'none';
+                targetSiteSelect.disabled = true;
+                targetSiteSelect.required = false;
+            } else {
+                // In bestehende Site importieren
+                targetSiteSelector.style.display = 'block';
+                targetSiteSelect.disabled = false;
+                targetSiteSelect.required = true;
+            }
+        });
+    });
+    
+    // Initial state
+    targetSiteSelector.style.display = 'none';
+    targetSiteSelect.disabled = true;
+    targetSiteSelect.required = false;
+    
+    // Form-Validierung beim Submit
+    const importForm = document.getElementById('import-form');
+    const importSubmitBtn = document.getElementById('import-submit-btn');
+    
+    importForm.addEventListener('submit', function(e) {
+        const fileInput = document.getElementById('backup_file');
+        const createNew = document.querySelector('input[name="createNew"]:checked').value;
+        
+        // Validierung: Datei ausgewählt?
+        if (!fileInput.files || fileInput.files.length === 0) {
+            alert('Bitte wählen Sie eine Backup-Datei aus!');
+            e.preventDefault();
+            return false;
+        }
+        
+        // Validierung: Bei "bestehende Site" muss eine Site gewählt sein
+        if (createNew === '0') {
+            const targetSite = document.getElementById('target-site-select').value;
+            if (!targetSite) {
+                alert('Bitte wählen Sie eine Ziel-Site aus!');
+                e.preventDefault();
+                return false;
+            }
+        }
+        
+        // Button deaktivieren und Loading-Text anzeigen
+        importSubmitBtn.disabled = true;
+        importSubmitBtn.innerHTML = '<span class="icon-spinner"></span> Import läuft...';
+        
+        // Warnung anzeigen
+        const confirmed = confirm(
+            'Der Import wird jetzt gestartet.\n\n' +
+            'Dies kann mehrere Minuten dauern. Bitte schließen Sie das Browser-Fenster nicht!\n\n' +
+            'Möchten Sie fortfahren?'
+        );
+        
+        if (!confirmed) {
+            importSubmitBtn.disabled = false;
+            importSubmitBtn.innerHTML = '<span class="icon-upload"></span> Import starten';
+            e.preventDefault();
+            return false;
+        }
+        
+        return true;
+    });
+    
+    // Dateiname-Anzeige
+    const fileInput = document.getElementById('backup_file');
+    fileInput.addEventListener('change', function() {
+        if (this.files && this.files.length > 0) {
+            const fileName = this.files[0].name;
+            const fileSize = (this.files[0].size / (1024 * 1024)).toFixed(2);
+            console.log('Datei ausgewählt: ' + fileName + ' (' + fileSize + ' MB)');
+        }
+    });
+})();
+</script>
+
+<style>
+    /* Zusätzliche Styles für bessere UX */
+    .form-group label {
+        font-weight: normal;
+    }
+    
+    .form-group label strong {
+        font-weight: 600;
+    }
+    
+    .alert {
+        padding: 15px;
+        margin-bottom: 20px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+    }
+    
+    .alert-warning {
+        background-color: #fff3cd;
+        border-color: #ffc107;
+        color: #856404;
+    }
+    
+    .alert-info {
+        background-color: #d1ecf1;
+        border-color: #17a2b8;
+        color: #0c5460;
+    }
+    
+    .btn {
+        padding: 10px 20px;
+        font-size: 14px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+    }
+    
+    .btn:hover {
+        opacity: 0.9;
+    }
+    
+    .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+    
+    input[type="radio"] {
+        margin-right: 8px;
+        cursor: pointer;
+    }
+    
+    select.browser-default {
+        border: 1px solid #ddd;
+        border-radius: 4px;
+    }
+    
+    select.browser-default:focus {
+        border-color: #2196F3;
+        outline: none;
+    }
+</style>
+{% endblock %}
