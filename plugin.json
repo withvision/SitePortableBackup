@@ -1,0 +1,40 @@
+{
+    "name": "SitePortableBackup",
+    "description": "Export and import complete websites with all historical raw data (visits, actions, conversions, goals) for migration between Matomo instances.",
+    "version": "1.0.3",
+    "theme": false,
+    "require": {
+        "matomo": ">=4.0.0,<6.0.0",
+        "php": ">=7.2.5"
+    },
+    "authors": [
+        {
+            "name": "Simon Pokorny",
+            "email": "matomo@dlx-media.com",
+            "homepage": "https://github.com/withvision/SitePortableBackup"
+        }
+    ],
+    "support": {
+        "email": "matomo@dlx-media.com",
+        "issues": "https://github.com/withvision/SitePortableBackup/issues",
+        "forum": "https://forum.matomo.org",
+        "docs": "https://github.com/withvision/SitePortableBackup/blob/master/README.md",
+        "source": "https://github.com/withvision/SitePortableBackup"
+    },
+    "homepage": "https://github.com/withvision/SitePortableBackup",
+    "license": "GPL v3+",
+    "license-homepage": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "keywords": [
+        "backup",
+        "export",
+        "import",
+        "migration",
+        "transfer",
+        "raw data",
+        "portable",
+        "site backup",
+        "data migration",
+        "server migration"
+    ],
+    "type": "plugin"
+}
