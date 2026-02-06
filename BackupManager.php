@@ -4,6 +4,7 @@ namespace Piwik\Plugins\SitePortableBackup;
 
 use Piwik\Db;
 use Piwik\Common;
+use Piwik\Log;
 
 class BackupManager
 {
@@ -534,8 +535,25 @@ class BackupManager
      */
     public function importBackup($filePath, $targetIdSite = null)
     {
+        $logger = Log::getInstance();
+        $logger->info('[SitePortableBackup] importBackup gestartet für Datei: ' . $filePath);
+        
         if (!file_exists($filePath)) {
+            $logger->error('[SitePortableBackup] Datei nicht gefunden: ' . $filePath);
             throw new \Exception("Backup-Datei nicht gefunden: $filePath");
+        }
+
+        $fileSize = filesize($filePath);
+        $logger->info('[SitePortableBackup] Datei-Größe: ' . $fileSize . ' Bytes');
+        $logger->info('[SitePortableBackup] targetIdSite: ' . ($targetIdSite ?? 'null (neue Site wird erstellt)'));
+        
+        if ($fileSize === 0) {
+            $logger->error('[SitePortableBackup] Datei ist leer');
+            throw new \Exception("Backup-Datei ist leer: $filePath");
+        }
+        
+        if ($fileSize > 100 * 1024 * 1024) {
+            $logger->warning('[SitePortableBackup] Sehr große Datei: ' . round($fileSize / 1024 / 1024, 2) . ' MB');
         }
 
         // ID-Mapping für Auto-Increment-Kollisionen
@@ -547,17 +565,30 @@ class BackupManager
 
         $siteInfo = null;
         $newIdSite = $targetIdSite;
+        $lineNumber = 0;
+        $processedRecords = 0;
 
         $handle = fopen($filePath, 'r');
         if (!$handle) {
-            throw new \Exception("Konnte Datei nicht öffnen");
+            $logger->error('[SitePortableBackup] Konnte Datei nicht öffnen: ' . $filePath);
+            throw new \Exception("Konnte Datei nicht öffnen: $filePath");
         }
 
+        $logger->info('[SitePortableBackup] Datei erfolgreich geöffnet, starte Transaktion');
+
         // Transaktion starten für Konsistenz
-        Db::get()->beginTransaction();
+        try {
+            Db::get()->beginTransaction();
+            $logger->info('[SitePortableBackup] Transaktion gestartet');
+        } catch (\Exception $e) {
+            $logger->error('[SitePortableBackup] Fehler beim Starten der Transaktion: ' . $e->getMessage());
+            fclose($handle);
+            throw $e;
+        }
 
         try {
             while (($line = fgets($handle)) !== false) {
+                $lineNumber++;
                 // Ignoriere leere Zeilen und HTML-Zeilen (z.B. von Server-Fehlern)
                 $line = trim($line);
                 if (empty($line)) continue;
@@ -565,25 +596,47 @@ class BackupManager
                 // Prüfe ob die Zeile HTML enthält (z.B. von Server-Fehlern)
                 if (preg_match('/^<(!DOCTYPE|html|HTML)/i', $line)) {
                     // HTML-Zeile gefunden - wahrscheinlich Server-Fehler am Ende der Datei
-                    // Ignoriere diese und alle folgenden Zeilen
+                    $logger->warning('[SitePortableBackup] HTML-Zeile gefunden in Zeile ' . $lineNumber . ', stoppe Verarbeitung');
                     break;
                 }
                 
                 $record = json_decode($line, true);
-                if (!$record || !is_array($record) || !isset($record['type'])) continue;
+                if (!$record || !is_array($record)) {
+                    if ($lineNumber <= 10) {
+                        $logger->warning('[SitePortableBackup] Ungültige JSON-Zeile ' . $lineNumber . ': ' . substr($line, 0, 100));
+                    }
+                    continue;
+                }
+                
+                if (!isset($record['type'])) {
+                    if ($lineNumber <= 10) {
+                        $logger->warning('[SitePortableBackup] Zeile ohne type-Feld in Zeile ' . $lineNumber);
+                    }
+                    continue;
+                }
 
-                switch ($record['type']) {
+                $processedRecords++;
+                if ($processedRecords % 1000 == 0) {
+                    $logger->info('[SitePortableBackup] Verarbeitet: ' . $processedRecords . ' Datensätze (Zeile ' . $lineNumber . ')');
+                }
+
+                try {
+                    switch ($record['type']) {
                     case 'metadata':
                         // Site anlegen oder verwenden
+                        $logger->info('[SitePortableBackup] Verarbeite metadata in Zeile ' . $lineNumber);
                         if ($targetIdSite) {
                             $newIdSite = $targetIdSite;
+                            $logger->info('[SitePortableBackup] Verwende vorhandene Site-ID: ' . $newIdSite);
                         } else {
                             // Neue Site anlegen
                             $siteData = $record['data'];
                             unset($siteData['idsite']); // Auto-Increment nutzen
                             $tableName = Common::prefixTable('site');
                             $siteData = $this->filterColumns($siteData, $tableName);
+                            $logger->info('[SitePortableBackup] Erstelle neue Site mit Daten: ' . json_encode(array_keys($siteData)));
                             $newIdSite = $this->insertSite($siteData);
+                            $logger->info('[SitePortableBackup] Neue Site erstellt mit ID: ' . $newIdSite);
                         }
                         break;
 
@@ -646,8 +699,10 @@ class BackupManager
                         
                         // Prüfen ob Visit-ID im Mapping existiert
                         if (!isset($idMapping['visit'][$visitOriginalId])) {
+                            $logger->error('[SitePortableBackup] Visit-ID ' . $visitOriginalId . ' nicht im Mapping gefunden (Zeile ' . $lineNumber . ')');
+                            $logger->error('[SitePortableBackup] Verfügbare Visit-IDs im Mapping: ' . count($idMapping['visit']));
                             throw new \Exception(
-                                "Visit-ID $visitOriginalId nicht gefunden im Mapping. " .
+                                "Visit-ID $visitOriginalId nicht gefunden im Mapping (Zeile $lineNumber). " .
                                 "Die Backup-Datei ist fehlerhaft - es fehlen die Visit-Einträge. " .
                                 "Bitte erstellen Sie einen neuen Export mit der aktuellen Plugin-Version."
                             );
@@ -669,6 +724,7 @@ class BackupManager
                                 if (!isset($idMapping['action'][$actionData[$field]])) {
                                     // Action-ID nicht im Mapping - könnte bedeuten, dass die Action fehlt
                                     // Aber das sollte nicht passieren, wenn die Reihenfolge korrekt ist
+                                    $logger->warning('[SitePortableBackup] Action-ID ' . $actionData[$field] . ' nicht im Mapping gefunden für Feld ' . $field . ' (Zeile ' . $lineNumber . ')');
                                     continue; // Feld überspringen
                                 }
                                 $actionData[$field] = $idMapping['action'][$actionData[$field]];
@@ -717,23 +773,73 @@ class BackupManager
                         $itemData = $this->filterColumns($itemData, $tableName);
                         Db::get()->insert($tableName, $itemData);
                         break;
+                    }
+                } catch (\Exception $e) {
+                    $logger->error('[SitePortableBackup] Fehler beim Verarbeiten von Zeile ' . $lineNumber . ' (Typ: ' . ($record['type'] ?? 'unbekannt') . '): ' . $e->getMessage());
+                    $logger->error('[SitePortableBackup] Zeileninhalt (erste 200 Zeichen): ' . substr($line, 0, 200));
+                    throw new \Exception("Fehler in Zeile $lineNumber (Typ: " . ($record['type'] ?? 'unbekannt') . "): " . $e->getMessage(), 0, $e);
                 }
             }
 
+            $logger->info('[SitePortableBackup] Alle Zeilen verarbeitet. Gesamt: ' . $processedRecords . ' Datensätze');
+            $logger->info('[SitePortableBackup] Committe Transaktion');
             Db::get()->commit();
+            $logger->info('[SitePortableBackup] Transaktion erfolgreich committed');
         } catch (\Exception $e) {
-            Db::get()->rollBack();
+            $logger->error('[SitePortableBackup] Exception während Import: ' . $e->getMessage());
+            $logger->error('[SitePortableBackup] Zeile: ' . $lineNumber);
+            $logger->error('[SitePortableBackup] Stack Trace: ' . $e->getTraceAsString());
+            error_log('[SitePortableBackup] ROLLBACK wegen Exception: ' . $e->getMessage());
+            
+            try {
+                Db::get()->rollBack();
+                $logger->info('[SitePortableBackup] Rollback erfolgreich');
+            } catch (\Exception $rollbackException) {
+                $logger->error('[SitePortableBackup] Fehler beim Rollback: ' . $rollbackException->getMessage());
+                error_log('[SitePortableBackup] ROLLBACK FEHLER: ' . $rollbackException->getMessage());
+            }
+            throw $e;
+        } catch (\Error $e) {
+            // PHP 7+ Fatal Errors
+            $logger->error('[SitePortableBackup] Fatal Error während Import: ' . $e->getMessage());
+            $logger->error('[SitePortableBackup] Zeile: ' . $lineNumber);
+            error_log('[SitePortableBackup] FATAL ERROR: ' . $e->getMessage());
+            
+            try {
+                Db::get()->rollBack();
+            } catch (\Exception $rollbackException) {
+                $logger->error('[SitePortableBackup] Fehler beim Rollback nach Fatal Error: ' . $rollbackException->getMessage());
+            }
             throw $e;
         } finally {
-            fclose($handle);
+            if (isset($handle) && is_resource($handle)) {
+                fclose($handle);
+                $logger->info('[SitePortableBackup] Datei-Handle geschlossen');
+            }
         }
 
+        $logger->info('[SitePortableBackup] Import erfolgreich abgeschlossen. Neue Site-ID: ' . $newIdSite);
         return $newIdSite;
     }
 
     private function insertSite($data)
     {
-        Db::get()->insert(Common::prefixTable('site'), $data);
-        return Db::get()->lastInsertId();
+        $logger = Log::getInstance();
+        $tableName = Common::prefixTable('site');
+        
+        try {
+            $logger->info('[SitePortableBackup] Füge Site ein in Tabelle: ' . $tableName);
+            $logger->info('[SitePortableBackup] Site-Daten-Keys: ' . implode(', ', array_keys($data)));
+            
+            Db::get()->insert($tableName, $data);
+            $newId = Db::get()->lastInsertId();
+            
+            $logger->info('[SitePortableBackup] Site erfolgreich eingefügt mit ID: ' . $newId);
+            return $newId;
+        } catch (\Exception $e) {
+            $logger->error('[SitePortableBackup] Fehler beim Einfügen der Site: ' . $e->getMessage());
+            $logger->error('[SitePortableBackup] Daten: ' . json_encode($data));
+            throw $e;
+        }
     }
 }
