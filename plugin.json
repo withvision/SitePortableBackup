@@ -1,7 +1,7 @@
 {
     "name": "SitePortableBackup",
     "description": "Export and import complete websites with all historical raw data (visits, actions, conversions, goals) for migration between Matomo instances.",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "theme": false,
     "require": {
         "matomo": ">=4.0.0,<6.0.0",
