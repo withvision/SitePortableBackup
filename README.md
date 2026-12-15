@@ -1,7 +1,7 @@
 # SitePortableBackup for Matomo
 
 [![License](https://img.shields.io/badge/license-GPL%20v3%2B-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
-[![Matomo](https://img.shields.io/badge/matomo-4.x%20%7C%205.x-orange.svg)](https://matomo.org)
+[![Matomo](https://img.shields.io/badge/matomo-4.x%20%7C%205.x%20%7C%206.x-orange.svg)](https://matomo.org)
 [![PHP](https://img.shields.io/badge/php-%3E%3D7.2.5-8892BF.svg)](https://www.php.net/)
 
 A powerful Matomo plugin that enables complete site migration with all historical raw data. Export and import entire websites including visits, actions, conversions, goals, and all tracking data between different Matomo installations.
@@ -29,6 +29,13 @@ A powerful Matomo plugin that enables complete site migration with all historica
   - Memory-efficient chunked processing
   - Progress tracking for long-running operations
   - Timeout protection for PHP execution
+  - Optional gzip compression (`.jsonl.gz`)
+  - Console commands for exports that should not depend on a browser
+
+- **Date range exports**:
+  - Optional start and end date in the site's timezone
+  - Limits visits and the actions that belong to them
+  - Site configuration (goals, URLs, custom dimensions) is still included in full
 
 - **Data Integrity**:
   - JSONL (JSON Lines) format for reliability
@@ -38,8 +45,8 @@ A powerful Matomo plugin that enables complete site migration with all historica
 
 ## 📋 Requirements
 
-- Matomo 4.x or 5.x
-- PHP >= 7.2.5
+- Matomo 4.x, 5.x or 6.x
+- PHP >= 7.2.5 (Matomo 6 itself requires PHP 8.1 or newer)
 - **Superuser access** (required for import operations)
 - Admin access to the sites you want to export
 - Sufficient disk space for backup files
@@ -47,8 +54,8 @@ A powerful Matomo plugin that enables complete site migration with all historica
 
 ## 🚀 Installation
 
-### Method 1: Via Matomo Marketplace (Recommended)
-*Coming soon - Plugin submission pending*
+### Method 1: Via Matomo Marketplace
+*Coming soon.* The Marketplace does not accept one release that declares both Matomo 5 and Matomo 6. This GitHub version is the build that runs on 4.x, 5.x and 6.x. A Marketplace release would need a separate package per major version.
 
 ### Method 2: Manual Installation
 
@@ -81,9 +88,11 @@ After activation, the plugin is accessible via:
 1. Navigate to **Site Backup** in the admin menu
 2. In the **"Daten Exportieren"** section:
    - Select the site you want to export from the dropdown
+   - Optionally limit the export to a date range (site timezone, end date included)
+   - Optionally download a gzip file (`.jsonl.gz`)
    - Click **"Export starten"**
 3. A new browser tab will open and the download will start automatically
-4. Save the `.jsonl` file to a secure location
+4. Save the `.jsonl` or `.jsonl.gz` file to a secure location
 
 **Export Duration:**
 - Small sites (<10,000 visits): Few seconds
@@ -96,7 +105,7 @@ After activation, the plugin is accessible via:
 
 1. Navigate to **Site Backup** in the admin menu
 2. In the **"Daten Importieren"** section:
-   - Click **"Choose File"** and select your `.jsonl` backup file
+   - Click **"Choose File"** and select your `.jsonl` or `.jsonl.gz` backup file
    - Choose import mode:
      - **"Neue Site erstellen"** (Recommended): Creates a new site with the backup data
      - **"In bestehende Site importieren"**: Adds data to an existing site (no overwriting)
@@ -106,6 +115,27 @@ After activation, the plugin is accessible via:
 5. After successful import, rebuild the archives
 
 **Important:** The imported data won't appear in reports until archives are regenerated!
+
+### Command line
+
+Large sites are more reliable from the Matomo console. Run the commands in the Matomo root. The console already runs with superuser rights.
+
+```bash
+php console siteportablebackup:export --idsite=1 --output=/backups/site-1.jsonl.gz --gzip
+php console siteportablebackup:export --idsite=1 --from=2024-01-01 --to=2024-01-31 --output=/backups/site-1-january.jsonl.gz
+php console siteportablebackup:import --file=/backups/site-1.jsonl.gz
+php console siteportablebackup:import --file=/backups/site-1.jsonl.gz --idsite=5
+```
+
+`--from` and `--to` use the site timezone. The end date is included. Omit both to export every visit. A path ending in `.gz` is written and read as gzip even without `--gzip`. `--idsite` on import adds the rows to that site. Without it, a new site is created.
+
+Importing the same date range again adds the visits a second time. Several sites can be exported from a shell loop:
+
+```bash
+for id in 1 2 3; do
+  php console siteportablebackup:export --idsite="$id" --gzip --output="/backups/site-${id}.jsonl.gz"
+done
+```
 
 ### Regenerating Archives After Import
 
@@ -174,15 +204,21 @@ Each line in the backup file is a complete JSON object:
 | `log_action` | URLs, Titles, Event names | Deduplicated on import |
 | `goal` | Goal definitions | Configuration only |
 | `site_url` | Site URLs | All configured URLs |
-| `custom_dimensions` | Custom dimensions | If plugin active |
+| `custom_dimensions` | Custom dimensions | If plugin active. Imported when the table exists; an occupied slot (scope + index) is left unchanged |
+| `log_page_view_time` | Time on page per pageview | Matomo 6 only. Skipped when the target has no such table. Matomo 5 imports keep using `time_spent_ref_action` |
+| `log_visit.consent` | Consent flag | Exported when the column exists (Matomo 6). Dropped on import into a database without that column |
 
 ### ID Remapping
 
-During import, all auto-increment IDs are automatically remapped:
-- `idsite` → New site ID
+During import, IDs are remapped to the target database:
+- `idsite` → New site ID, or the selected existing site
 - `idvisit` → New visit IDs
-- `idaction` → New or existing action IDs (deduplicated)
-- `idgoal` → New goal IDs
+- `idlink_va` → New visit-action IDs (also used by conversions and Matomo 6 page-view time)
+- `idaction` → New or existing action IDs (deduplicated), including entry/exit pages, events and ecommerce SKUs
+- `idgoal` → Kept when that goal id is free on the target site, otherwise the next free id. Ecommerce orders (`0`) and abandoned carts (`-1`) stay unchanged
+- Binary values (`idvisitor`, `config_id`, `location_ip`) are stored byte for byte
+
+Backups created with 1.1.0 or newer use format 2 and should be imported with 1.1.0 or newer. Gzip (`.jsonl.gz`) is only a compressed wrapper around that same JSONL file; 1.2.0 reads both. Older backup files still import. Visitor IDs in files exported by 1.0.x may already be damaged; export those sites again with 1.2.0.
 
 ### Performance Considerations
 
@@ -208,7 +244,7 @@ During import, all auto-increment IDs are automatically remapped:
 **Problem:** Download file is corrupt or incomplete
 - **Solution:** Check server error logs for PHP errors
 - **Solution:** Ensure sufficient disk space on server
-- **Solution:** Try exporting smaller date ranges (feature not yet implemented)
+- **Solution:** Export a shorter date range, or use `siteportablebackup:export` from the console
 
 ### Import Issues
 
@@ -282,19 +318,19 @@ This plugin has been tested on multiple test systems and works reliably. However
 ## 🗺️ Roadmap
 
 Potential future features:
-- [ ] Date range filtering for exports
+- [x] Date range filtering for exports
 - [ ] Partial imports (specific date ranges)
 - [ ] Export/import of segments
-- [ ] CLI commands for automated backups
-- [ ] Compression support for backup files
+- [x] CLI commands for automated backups
+- [x] Compression support for backup files
 - [ ] Backup encryption
 - [ ] Multi-site batch export
 
 ## 📊 Statistics
 
-- **Version:** 1.0.3
+- **Version:** 1.2.0
 - **Status:** Production ready
-- **Tested with:** Matomo 4.x, 5.x
+- **Schema checked against:** Matomo 4.x, 5.x and 6.x
 - **Language:** PHP, Twig, JavaScript
 
 ---

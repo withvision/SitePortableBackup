@@ -12,6 +12,8 @@
                 <li>Der Export enthält <strong>alle Rohdaten</strong> der gewählten Site (log_visit, log_link_visit_action, log_conversion, etc.)</li>
                 <li>Bei großen Sites (>100.000 Besuche) kann der Export mehrere Minuten dauern und mehrere GB groß werden</li>
                 <li>Goals, Custom Dimensions, Site-URLs und alle log_action Einträge werden automatisch mit exportiert</li>
+                <li>Unter Matomo 6 werden zusätzlich <strong>log_page_view_time</strong> (Verweildauer) und die Spalte <strong>consent</strong> mitgenommen, sofern sie existieren</li>
+                <li>Besucher-IDs, Config-IDs und IP-Adressen bleiben als Binärwerte erhalten</li>
                 <li>Der Import erfordert <strong>Superuser-Rechte</strong></li>
                 <li>Archivierte Reports werden NICHT exportiert - sie müssen nach dem Import neu berechnet werden</li>
             </ul>
@@ -47,13 +49,34 @@
                     </select>
                 </div>
 
+                <div style="margin-bottom: 20px;">
+                    <label style="display: block; margin-bottom: 8px;">
+                        <strong>Zeitraum (optional):</strong>
+                    </label>
+                    <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+                        <input type="date" name="dateFrom" id="export-date-from"
+                               style="padding: 8px; font-size: 14px; border: 1px solid #ddd; border-radius: 4px;">
+                        <span>bis</span>
+                        <input type="date" name="dateTo" id="export-date-to"
+                               style="padding: 8px; font-size: 14px; border: 1px solid #ddd; border-radius: 4px;">
+                    </div>
+                    <p style="margin-top: 8px; color: #666; font-size: 13px;">
+                        <em>Leer lassen exportiert alle Besuche. Die Tage gelten in der Zeitzone der Site, das Enddatum ist inklusive.</em>
+                    </p>
+                </div>
+
+                <label style="display: block; margin-bottom: 16px; cursor: pointer;">
+                    <input type="checkbox" name="compress" value="1">
+                    <span style="margin-left: 6px;">Komprimiert herunterladen (.jsonl.gz)</span>
+                </label>
+
                 <button type="submit" class="btn" style="margin-top: 10px;">
                     <span class="icon-download"></span> 
                     Export starten
                 </button>
                 
                 <p style="margin-top: 15px; color: #666; font-size: 13px;">
-                    💡 <em>Der Download startet automatisch in einem neuen Tab. Bei großen Sites kann dies einige Minuten dauern.</em>
+                    💡 <em>Der Download startet automatisch in einem neuen Tab. Bei großen Sites ist die Konsole stabiler: <code>php console siteportablebackup:export</code></em>
                 </p>
             </form>
         </div>
@@ -63,7 +86,7 @@
         <!-- IMPORT SECTION -->
         <div id="import-section">
             <h3>📥 Daten Importieren</h3>
-            <p>Laden Sie eine zuvor exportierte JSONL-Backup-Datei hoch und importieren Sie die Daten.</p>
+            <p>Laden Sie eine zuvor exportierte JSONL- oder gzip-komprimierte Backup-Datei hoch und importieren Sie die Daten.</p>
 
             <form action="{{ linkTo({'action': 'processImport'}) }}" 
                   method="post" 
@@ -77,16 +100,16 @@
                 <!-- File Upload -->
                 <div class="form-group" style="margin-bottom: 25px;">
                     <label for="backup_file" style="display: block; margin-bottom: 8px;">
-                        <strong>Backup-Datei (*.jsonl):</strong>
+                        <strong>Backup-Datei (*.jsonl, *.jsonl.gz):</strong>
                     </label>
                     <input type="file" 
                            name="backup_file" 
                            id="backup_file" 
-                           accept=".jsonl,.json" 
+                           accept=".jsonl,.json,.gz" 
                            required
                            style="display: block; padding: 8px; font-size: 14px; border: 1px solid #ddd; border-radius: 4px; max-width: 500px;">
                     <p style="margin-top: 8px; color: #666; font-size: 13px;">
-                        <em>Nur .jsonl oder .json Dateien werden akzeptiert</em>
+                        <em>.jsonl, .json oder .jsonl.gz</em>
                     </p>
                 </div>
 
@@ -180,6 +203,8 @@
                     <li><strong>log_link_visit_action:</strong> Pageviews, Events, Downloads, Outlinks</li>
                     <li><strong>log_conversion:</strong> Goal-Conversions und E-Commerce Orders</li>
                     <li><strong>log_conversion_item:</strong> E-Commerce Produktdetails</li>
+                    <li><strong>log_page_view_time:</strong> Verweildauer pro Seitenaufruf (nur Matomo 6, wird auf 4/5 übersprungen)</li>
+                    <li><strong>consent:</strong> Consent-Flag am Besuch, falls die Spalte in der Quelle existiert</li>
                 </ul>
 
                 <h4 style="margin-top: 25px;">Format:</h4>

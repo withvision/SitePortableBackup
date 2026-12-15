@@ -44,7 +44,13 @@ class Controller extends BaseController
 
         try {
             $manager = new BackupManager();
-            $manager->streamExport($idSite);
+            $dateFrom = isset($_POST['dateFrom']) ? trim((string) $_POST['dateFrom']) : '';
+            $dateTo = isset($_POST['dateTo']) ? trim((string) $_POST['dateTo']) : '';
+            $manager->streamExport($idSite, array(
+                'from' => $dateFrom,
+                'to' => $dateTo,
+                'compress' => !empty($_POST['compress'])
+            ));
         } catch (\Exception $e) {
             // Auch bei Fehlern JSONL-Format beibehalten, damit die Datei nicht korrupt wird
             // Prüfe ob Header bereits gesendet wurden
